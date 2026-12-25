@@ -1,0 +1,53 @@
+# Bundle patch for dsh-plugin-push.
+#
+# The package declares this file through `dsh.bundle.patch` in package.json, so
+# selecting the bundle in DSH Plugin Manager inserts the row below. The row id
+# is what you target when overriding this plugin from the profile patch layer
+# (`~/.dsh/profiles/<profile>/cordis.patch.yml`). An override replaces the whole
+# `config` object; omitted fields fall back to these defaults:
+#
+# - id: push
+#   name: dsh-plugin-push
+#   config:
+#     nudges:
+#       maxPerTurn: 1
+#
+- insert:
+    - id: push
+      name: dsh-plugin-push
+      config:
+        # Master switch. `false` keeps the bundle installed but inert.
+        enabled: true
+        # Model-id globs (case-insensitive). A pattern with `/` also matches
+        # against `provider/model`. `[]` means every model.
+        models:
+          - '*flash*'
+        # Also apply Push (doctrine and nudges) to delegated subagent sessions
+        # whose model matches `models`.
+        includeSubagents: true
+        prompt:
+          # Add the action-and-review doctrine to the system prompt.
+          enabled: true
+          # Doctrine language: zh or en. Nudges pick their language separately.
+          language: zh
+          # Optional house rules appended after the built-in doctrine.
+          extra: ''
+        nudges:
+          # Dynamic in-turn reminders. Off keeps only the system-prompt doctrine.
+          enabled: true
+          # Maximum reminders inserted per human instruction (0-5). Each
+          # reminder gives the agent another step that may make further tool
+          # and model calls; this caps reminder count, not tokens. Two gives
+          # one correction and one final chance without infinite reminders.
+          maxPerTurn: 2
+          # Push back when the reply offers a plan/asks permission instead of
+          # acting, promises to act without doing it, or hands steps to the user.
+          act: true
+          # After the agent acted, run a final review nudge when the reply is
+          # terse, hedged ("应该没问题"), or says work is unfinished.
+          reviewAfterAction: true
+          # Language of steered reminders: auto (follow the user's message), zh, en.
+          locale: auto
+        command:
+          # Register the human command /push [status|on|off|quiet].
+          enabled: true

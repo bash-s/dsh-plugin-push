@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Push action nudger",
+    "description": "Pushes a flash-model agent to finish the job instead of stopping at advice. For model ids matching *flash* (configurable), it adds an action-and-quality doctrine to the system prompt and, before a turn closes, steers a reminder into the same turn when the reply only offers a plan, asks for permission, hands steps back to the user, promises to act without doing it, or — after real work — is terse, hedged (\"should be fine\"), or admits it is unfinished. The doctrine asks for the recommended approach on vague requests with a short reason, plain-language explanations and options, backups and a rollback path before risky changes, real verification before saying done, and recording reusable lessons in AGENTS.md or docs. Adds no model tools. Up to 2 reminders per human instruction by default; each reminder lets the agent take another step that can make further model and tool calls (no token cap), and matching delegated subagents are included unless includeSubagents is false. Session commands: /push status, /push quiet (doctrine only), /push off, /push on. The plugin writes no files and does not create backups itself: it guides and nudges the agent. Configure in cordis.patch.yml.",
+    "detail": "docs/DETAIL.md"
+  }
+}
