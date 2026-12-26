@@ -274,6 +274,80 @@ test('a pure question gets no act reminder, but an unverified should-run claim a
   assert.equal(decide(honestLimitation, 4, config), null)
 })
 
+test('open-ended improvement goals and instructions stall on tests and reports without source changes', () => {
+  const tasks = [
+    '提高这个规则分类器在困难样本上的准确率，并给出前后对比',
+    '提升这个评分脚本的质量，把它的通过率做上去',
+    '降低服务器的显存占用，同时不能让推理变慢',
+    '把这个评测框架做得更可靠，能稳定跑完',
+    '让 harness2 真正提升模型的 benchmark 成绩',
+  ]
+  const report = '本轮搭建了评测并跑了基线，对比结果已经写入 docs/report.md，代码改动还没有开始。'
+  for (const task of tasks) {
+    const asGoal = decide(tracker({
+      humanText: task,
+      goalObjective: task,
+      instructionKind: 'goal',
+      turnIsGoal: true,
+      goalRound: 1,
+      goalMaxRounds: 10,
+      readCalls: 2,
+      runCalls: 3,
+      actionCalls: 5,
+      writeCalls: 2,
+      testWrites: 1,
+      noteWrites: 1,
+      lastAssistantText: report,
+    }), 4, config)
+    assert.equal(asGoal?.kind, 'act', `goal: ${task}`)
+    assert.ok(asGoal?.signals.includes('analysis_only'), `goal signal: ${task}`)
+
+    const asInstruction = decide(tracker({
+      humanText: task,
+      readCalls: 2,
+      runCalls: 3,
+      actionCalls: 5,
+      writeCalls: 2,
+      testWrites: 1,
+      noteWrites: 1,
+      lastAssistantText: report,
+    }), 4, config)
+    assert.equal(asInstruction?.kind, 'act', `instruction: ${task}`)
+    assert.ok(asInstruction?.signals.includes('analysis_only'), `instruction signal: ${task}`)
+  }
+})
+
+test('conclusion-only, monitoring, stop, retraction, and advice goals are not treated as change requests', () => {
+  const goals = [
+    '调研主流 agent 框架的评测方法，并整理成一份中文报告',
+    '等训练结束并汇总 AP',
+    '解释一下这个函数为什么慢',
+    '对比 A 和 B 两种方案的优缺点',
+    '评估这次实验的效果并写报告',
+    '监控显存占用并汇报峰值',
+    '只检查，不要修改',
+    '不要修复，只解释原因',
+    '如何提高准确率？',
+    '算了，不改了，保持现状',
+  ]
+  for (const goal of goals) {
+    const verdict = decide(tracker({
+      humanText: goal,
+      goalObjective: goal,
+      instructionKind: 'goal',
+      turnIsGoal: true,
+      goalRound: 1,
+      goalMaxRounds: 10,
+      runCalls: 2,
+      actionCalls: 2,
+      writeCalls: 1,
+      noteWrites: 1,
+      lastAssistantText: '本轮整理了资料和结果，详细说明已写入 docs/report.md，没有改动源码。',
+    }), 4, config)
+    assert.equal(verdict, null, goal)
+  }
+})
+
 test('completed work with an optional offer is not pushed, while a hedge still gets review', () => {
   const optional = '我修复了 auth.ts 并运行了测试，12 项全部通过。改动是把 > 改成 >=。如果你需要，我可以帮你运行一组回归测试。'
   assert.equal(decide(tracker({ ...edited(2), lastAssistantText: optional }), 4, config), null)

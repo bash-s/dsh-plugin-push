@@ -2,10 +2,10 @@
 
 **Your flash agent stops at telling you what to change. Push makes it stay and finish the job.**
 
-[![version](https://img.shields.io/badge/version-1.3.0-blue)](package.json)
+[![version](https://img.shields.io/badge/version-1.3.1-blue)](package.json)
 [![license](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![dsh](https://img.shields.io/badge/dsh-0.3.x-8A2BE2)](https://github.com/deepseek-ai/deepseek-harness)
-[![tests](https://img.shields.io/badge/tests-161%20passing-brightgreen)](test/)
+[![tests](https://img.shields.io/badge/tests-164%20passing-brightgreen)](test/)
 [![dependencies](https://img.shields.io/badge/dependencies-0-success)](package.json)
 
 A [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) plugin that turns *"you can fix this by…"* into *"I fixed it, verified it, and here is how to roll it back."*
@@ -136,7 +136,7 @@ Chinese is the default doctrine language; set `prompt.language: "en"` for Englis
 
 | Plugin | DSH | Runtime dependencies | Test suite |
 |---|---|---|---|
-| **1.3.x** (this checkout) | `^0.3.0-rc.5` | none | 161 passing (`node --test`) |
+| **1.3.x** (this checkout) | `^0.3.0-rc.5` | none | 164 passing (`node --test`) |
 
 ### From Plugin Manager
 
@@ -211,6 +211,8 @@ Push inspects only the open turn's durable events: the latest human instruction 
 The reminder text also says what was observed — for example "本轮你只做了只读调查，还没有实际改动或执行", "本轮读取/检索 5 次；运行命令或测试 12 次；修改文件 4 次（测试或基准 3、文档或笔记 1）", or "本轮你做过一些操作，但收尾仍把后续留给了用户或在征求同意" — followed by the specific trigger labels.
 
 The last three signals apply only when **the instruction itself asks for a change** (fix, solve, implement, deploy, …) or the turn is a goal round, and they depend on the tool classes: `write`, `edit`, and `apply_patch` count as source, test, or note writes according to their paths; `pwsh` and `bash` always count as "runs", and the plugin does not guess which files a command edited from its text. In top-level sessions that expose DSH's `workspaceChanges` service, Push also merges the file summary behind the turn's `workspace/changes` event (on the first real `turn/start` it moves its stopping listener after workspace-changes so that the summary already exists). A git working-tree snapshot sees source or configuration edited by a shell command and classifies it by the same paths; later summaries for the same turn count only files that are new or changed relative to the latest instruction/reminder baseline. Non-git workspaces, subagent sessions, and older hosts without the service fall back to tool calls and a completion claim in the reply ("replaced X with Y and re-ran the suite"); a future-tense "I will…" does not count. When the request explicitly asks for documentation or tests ("turn this into a report", "add unit tests and benchmarks for the core module"), writes of that kind count as delivery; a code goal that only writes a report or tests still triggers.
+
+Open-ended improvement requests count as change requests too: ordinary instructions such as "raise accuracy", "improve the scoring script's quality", "reduce memory usage", "make this framework more reliable", or "make X really improve the score" name a concrete object and require a source change; building only an evaluation, running a baseline, and writing a report still triggers `analysis_only`. A `/goal` round treats its concrete objective as a change request by default, unless it explicitly asks only for research, evaluation, comparison, summarising, monitoring, explanation, or read-only inspection, or is a stop, retraction, or pure question.
 
 ### What a reminder looks like
 
@@ -372,7 +374,7 @@ dsh-plugin-push/
 ├── cordis.patch.yml      # bundle row and commented defaults
 ├── locale/               # Plugin Manager display metadata (en, zh)
 ├── docs/                 # localized detail documents + feature illustration
-├── test/                 # 161 tests, node:test only
+├── test/                 # 164 tests, node:test only
 ├── icon.svg
 ├── README.md / README.zh.md
 ├── LICENSE
@@ -383,7 +385,7 @@ dsh-plugin-push/
 
 ```bash
 node --check index.js   # syntax
-node --test             # 161 tests, no framework required
+node --test             # 164 tests, no framework required
 ```
 
 The suite covers:
@@ -418,7 +420,7 @@ It cannot loop forever on reminders: `maxPerTurn` caps how many it can steer per
 Pure knowledge and advice questions, small talk, explicit read-only requests, plan mode, and non-matching models are skipped on purpose. Push should not push for edits when the user wanted an explanation.
 
 **Why is a `/goal` round pushed when it only ran tests?**
-Inside a goal loop the round's objective is the instruction. As long as the objective is to fix, improve, or implement something, a round that produced only tests, experiments, and notes without changing the source has not delivered. The reminder names the round number and how many rounds in a row delivered no change. Monitoring or summary objectives ("wait for the run to finish and report the metrics") are not pushed this way, because checking and reporting are their deliverable.
+Inside a goal loop the round's objective is the instruction. As long as the objective is to fix, improve, or implement something, a round that produced only tests, experiments, and notes without changing the source has not delivered. Concrete objectives default to "asks for a change", so an open-ended goal such as "raise accuracy and give a before/after comparison" or "make the framework more reliable" is pushed even without the words fix or implement. The reminder names the round number and how many rounds in a row delivered no change. Monitoring, research, evaluation, comparison, summary, explanation, read-only inspection, stop, or retraction objectives ("wait for the run to finish and report the metrics") are not pushed this way, because checking and reporting are their deliverable.
 
 **I made the change with a shell command — will it be mistaken for "nothing was done"?**
 `pwsh` and `bash` calls still count only as "runs"; the plugin does not guess from the command text whether a file was written. In a top-level session working in a git repository, DSH's `workspaceChanges` summary reports the files actually changed this turn, so a source or configuration change made through the shell is recognised without depending on a fixed phrase in the reply. `/push status` shows `Workspace summary: connected, N files this turn`, `not observed`, or `off` when the path is disabled. If the same turn ran git checkout/switch/pull/stash/restore or extracted an archive, the summary may contain externally imported source, so it is not counted as delivery that turn and the status marks it as containing ignored external changes. Non-git directories, subagent sessions, the switch turned off, and older DSH versions without that service still fall back to tool calls and a completion claim such as "replaced X with Y and re-ran the suite"; a future-tense "I will…" does not count. Without a summary, if the change is really done, say directly what changed and give the verification result.

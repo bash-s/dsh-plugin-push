@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { changeRequiresSource, claimsRequestedWork, declinesChange, detectDeferral, detectRisks, detectStall, hasBlockerExplanation, hasCjk, hasDeferredWork, hasOpenProblem, hasUnverifiedAssertion, isActionableRequest, isChangeRequest, isCodeFixRequest, looksLikePlanOnly, requestedDeliverables, stripExamples, visibleLength } from '../lib/detectors.js'
+import { changeRequiresSource, claimsRequestedWork, declinesChange, detectDeferral, detectRisks, detectStall, hasBlockerExplanation, hasCjk, hasDeferredWork, hasOpenProblem, hasUnverifiedAssertion, isActionableRequest, isChangeRequest, isCodeFixRequest, isGoalChangeRequest, looksLikePlanOnly, requestedDeliverables, stripExamples, visibleLength } from '../lib/detectors.js'
 
 test('hasCjk and visibleLength', () => {
   assert.equal(hasCjk('帮我修复'), true)
@@ -211,6 +211,39 @@ test('a change request asks for something to be made different', () => {
     assert.equal(isChangeRequest(text), false, text)
   }
   assert.equal(isChangeRequest(''), false)
+})
+
+test('open-ended improvement requests with a concrete object count as change requests', () => {
+  const positives = [
+    '提高这个规则分类器在困难样本上的准确率，并给出前后对比',
+    '提升这个评分脚本的质量，把它的通过率做上去',
+    '降低服务器的显存占用，同时不能让推理变慢',
+    '把这个评测框架做得更可靠，能稳定跑完',
+    '让 harness2 真正提升模型的 benchmark 成绩',
+  ]
+  for (const text of positives) {
+    assert.equal(isChangeRequest(text), true, text)
+    assert.equal(isGoalChangeRequest(text), true, text)
+  }
+
+  const controls = [
+    '调研主流 agent 框架的评测方法，并整理成一份中文报告',
+    '等训练结束并汇总 AP',
+    '解释一下这个函数为什么慢',
+    '对比 A 和 B 两种方案的优缺点',
+    '评估这次实验的效果并写报告',
+    '监控显存占用并汇报峰值',
+    '只检查，不要修改',
+    '不要修复，只解释原因',
+    '如何提高准确率？',
+    '提高准确率的建议是什么？',
+    '算了，不改了，保持现状',
+    'never mind, leave it as is',
+  ]
+  for (const text of controls) {
+    assert.equal(isChangeRequest(text), false, text)
+    assert.equal(isGoalChangeRequest(text), false, text)
+  }
 })
 
 test('only requests about code count tests and notes as support rather than delivery', () => {
