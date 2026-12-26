@@ -25,6 +25,9 @@ test('partial configs merge with defaults per section', () => {
     enabled: true,
     maxPerTurn: 1,
     act: true,
+    stall: true,
+    goalRounds: true,
+    workspaceChanges: true,
     reviewAfterAction: true,
     locale: 'zh',
   })
@@ -59,13 +62,21 @@ test('wrong types are rejected and reported with paths', () => {
     models: 'flash',
     includeSubagents: 1,
     prompt: [],
-    nudges: { enabled: 'true', act: 0, reviewAfterAction: null, locale: 'fr' },
+    nudges: { enabled: 'true', act: 0, workspaceChanges: 'yes', reviewAfterAction: null, locale: 'fr' },
     command: 'on',
   })
   const paths = result.issues.map((issue) => issue.path.join('.'))
-  for (const path of ['enabled', 'models', 'includeSubagents', 'prompt', 'nudges.enabled', 'nudges.act', 'nudges.reviewAfterAction', 'nudges.locale', 'command']) {
+  for (const path of ['enabled', 'models', 'includeSubagents', 'prompt', 'nudges.enabled', 'nudges.act', 'nudges.workspaceChanges', 'nudges.reviewAfterAction', 'nudges.locale', 'command']) {
     assert.ok(paths.includes(path), `missing issue for ${path}`)
   }
+})
+
+test('workspaceChanges can be switched off independently', () => {
+  assert.equal(validateConfig({}).value.nudges.workspaceChanges, true)
+  const result = validateConfig({ nudges: { workspaceChanges: false, stall: true } })
+  assert.equal(result.issues, undefined)
+  assert.equal(result.value.nudges.workspaceChanges, false)
+  assert.equal(result.value.nudges.stall, true)
 })
 
 test('model patterns must be non-empty strings', () => {

@@ -5,20 +5,28 @@
  *
  * - **Doctrine**: a system-prompt section for matching models states the
  *   working standard — act on the request instead of handing a plan back,
- *   choose and execute the recommended approach for vague instructions, back
- *   up and keep a rollback path, verify before claiming done, explain reasons
- *   in plain language, look for hidden risks, and record reusable lessons.
+ *   treat testing and analysis as steps rather than delivery, choose and
+ *   execute the recommended approach for vague instructions, back up and keep
+ *   a rollback path, verify before claiming done, explain reasons in plain
+ *   language, look for hidden risks, and record reusable lessons.
  * - **Nudges**: at the `agent/turn-stopping` checkpoint, after the model has
  *   finished its reply but before the turn closes, the plugin folds the
  *   session log for the open turn. When the reply only offers a plan/asks for
- *   permission, hands steps to the user, promises to act without doing it, or
- *   (after real work) is terse/hedged/unfinished, the plugin steers one
- *   reminder message back into the same turn. The model then gets one more
- *   step to act, verify, and explain. `nudges.maxPerTurn` bounds the loop.
+ *   permission, hands steps to the user, promises to act without doing it,
+ *   stops after only testing and investigating on a request to change
+ *   something, or (after real work) is terse/hedged/unfinished, the plugin
+ *   steers one reminder message back into the same turn. The model then gets
+ *   one more step to act, verify, and explain. `nudges.maxPerTurn` bounds the
+ *   loop.
+ *
+ * Instructions are read wherever they enter the log: typed by a person, or
+ * delivered as an automatic `/goal` round. Goal rounds get the same reminders,
+ * because an agent left to run on its own can spend many rounds measuring
+ * without changing anything.
  *
  * The plugin registers no model tools and writes no files itself: it only
  * contributes a prompt section, a turn-stopping listener, and the optional
- * human command `/push [status|on|off]`.
+ * human command `/push [status|on|off|quiet]`.
  */
 
 import { validateConfig, Config } from './lib/config.js'
@@ -99,6 +107,9 @@ export function apply(ctx, rawConfig) {
   const stats = new Map()
   let promptRegistered = false
   let listenerAttached = false
+  /** Disposer of the current turn-stopping listener; reattached after startup to run last. */
+  let stopListenerOff = null
+  let stopListenerMoved = false
 
   // ---- Layer 1: always-on doctrine for matching models -------------------
   const systemPrompt = ctx.get('systemPrompt')
@@ -138,8 +149,19 @@ export function apply(ctx, rawConfig) {
     }
     let tracker = previous.tracker
     let cursor = previous.cursor
+    const workspaceChanges = ctx.get('workspaceChanges')
+    const sessionId = agent.session?.id
     for (const event of events ?? []) {
-      tracker = applyEvent(tracker, event)
+      let applied = event
+      if (config.nudges.workspaceChanges !== false && event?.type === 'workspace/changes' && typeof workspaceChanges?.summary === 'function' && typeof sessionId === 'string' && typeof event.seq === 'number') {
+        try {
+          const summary = workspaceChanges.summary(sessionId, event.seq)
+          if (summary !== undefined && summary !== null) applied = { ...event, data: { ...event.data, summary } }
+        } catch {
+          // The summary is optional ground truth; fall back to tool-call accounting.
+        }
+      }
+      tracker = applyEvent(tracker, applied)
       if (typeof event?.seq === 'number' && event.seq >= cursor) cursor = event.seq + 1
     }
     const next = { cursor, tracker }
@@ -190,6 +212,27 @@ export function apply(ctx, rawConfig) {
     }
   }
 
+  /**
+   * The workspace-changes plugin records the turn-end summary inside the same
+   * `agent/turn-stopping` dispatch. When this plugin's listener was registered
+   * earlier it runs before that summary exists, so on the first turn we move
+   * our listener to the end of the hook list. From then on the decision sees
+   * files changed by shell commands as well as by editing tools.
+   */
+  const onSessionEvent = (session, event) => {
+    if (event?.type !== 'turn/start' || stopListenerMoved) return
+    stopListenerMoved = true
+    try {
+      if (typeof stopListenerOff === 'function') stopListenerOff()
+      stopListenerOff = null
+      stopListenerOff = ctx.on('agent/turn-stopping', onTurnStopping)
+      listenerAttached = true
+    } catch (error) {
+      listenerAttached = typeof stopListenerOff === 'function'
+      warn(`push: could not reattach the turn-stopping listener: ${String(error?.message ?? error)}`)
+    }
+  }
+
   // ---- Optional human command: /push [status|on|off|quiet] ---------------
   const commands = ctx.get('commands')
   const commandText = (zh, en) => (config.prompt.language === 'zh' ? zh : en)
@@ -203,6 +246,27 @@ export function apply(ctx, rawConfig) {
     const nudgesOff = !config.nudges.enabled || config.nudges.maxPerTurn <= 0
     const nudgeState = nudgesOff ? 'off' : listenerAttached ? 'on' : 'failed'
     const own = stats.get(id)
+    const tracker = trackers.get(id)?.tracker
+    const goalLine = (locale) => {
+      if (tracker?.turnIsGoal !== true) return ''
+      const label = tracker.goalMaxRounds > 0 ? `${tracker.goalRound}/${tracker.goalMaxRounds}` : String(tracker.goalRound)
+      return locale === 'en'
+        ? `Goal round ${label}; ${tracker.stalledGoalRounds} earlier round${tracker.stalledGoalRounds === 1 ? '' : 's'} in a row without a delivered change`
+        : `目标轮次：第 ${label} 轮；此前连续 ${tracker.stalledGoalRounds} 轮未落地代码改动`
+    }
+    const workspaceLine = (locale) => {
+      if (config.nudges.workspaceChanges === false || !config.nudges.enabled || config.nudges.maxPerTurn <= 0) {
+        return locale === 'en' ? 'Workspace summary: off (nudges.workspaceChanges: false)' : '工作区摘要：已关闭（nudges.workspaceChanges: false）'
+      }
+      if (tracker?.workspaceSummaryEverSeen === true) {
+        const files = Number.isFinite(tracker.workspaceSummaryFiles) ? tracker.workspaceSummaryFiles : 0
+        if (locale === 'en') {
+          return `Workspace summary: connected, ${files} file${files === 1 ? '' : 's'} this turn${tracker.workspaceExternalChanges === true ? ' (external git/archive changes ignored)' : ''}`
+        }
+        return `工作区摘要：已接入，本轮 ${files} 个文件${tracker.workspaceExternalChanges === true ? '（含 git/解压导入的变更，不计交付）' : ''}`
+      }
+      return locale === 'en' ? 'Workspace summary: not observed' : '工作区摘要：未观察到'
+    }
     const lastLine = (locale) => {
       if (own === undefined || own.reminded === 0) {
         return locale === 'en' ? 'Reminders steered this session: 0 (this process)' : '本会话已触发提醒：0 次（本进程内）'
@@ -228,8 +292,10 @@ export function apply(ctx, rawConfig) {
         `Push 状态：${modeLabel}`,
         `模型：${model}（${matched ? '匹配' : '不匹配'} models 配置）`,
         `系统提示词：${promptLabel}；收尾提醒：${nudgeLabel}`,
+        goalLine('zh'),
+        workspaceLine('zh'),
         lastLine('zh'),
-      ].join('\n')
+      ].filter((line) => line.length > 0).join('\n')
     }
     const modeLabel = mode === 'paused'
       ? 'paused for this session (/push on to resume)'
@@ -244,8 +310,10 @@ export function apply(ctx, rawConfig) {
       `Push status: ${modeLabel}`,
       `Model: ${model} (${matched ? 'matches' : 'does not match'} the models config)`,
       `Doctrine: ${promptLabel}; reminders: ${nudgeLabel}`,
+      goalLine('en'),
+      workspaceLine('en'),
       lastLine('en'),
-    ].join('\n')
+    ].filter((line) => line.length > 0).join('\n')
   }
 
   if (config.command.enabled && typeof commands?.register === 'function') {
@@ -307,9 +375,12 @@ export function apply(ctx, rawConfig) {
   ctx.effect(() => {
     const offs = []
     try {
-      const attached = ctx.on('agent/turn-stopping', onTurnStopping)
+      stopListenerOff = ctx.on('agent/turn-stopping', onTurnStopping)
       listenerAttached = true
-      offs.push(attached)
+      // A separate listener moves the reminder hook after workspace-changes on
+      // the first real turn, when every plugin has finished registering.
+      const offSession = ctx.on('session/event', onSessionEvent)
+      if (typeof offSession === 'function') offs.push(offSession)
       offs.push(ctx.on('agent/disposed', (payload) => {
         const id = payload?.agent?.id
         if (typeof id !== 'string') return
@@ -322,6 +393,15 @@ export function apply(ctx, rawConfig) {
       warn(`push: could not attach lifecycle listeners: ${String(error?.message ?? error)}`)
     }
     return () => {
+      if (typeof stopListenerOff === 'function') {
+        try {
+          stopListenerOff()
+        } catch {
+          // Already removed with the plugin.
+        }
+      }
+      stopListenerOff = null
+      stopListenerMoved = false
       for (const off of offs) {
         try {
           if (typeof off === 'function') off()

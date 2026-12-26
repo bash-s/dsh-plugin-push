@@ -43,6 +43,23 @@
           # Push back when the reply offers a plan/asks permission instead of
           # acting, promises to act without doing it, or hands steps to the user.
           act: true
+          # Push back when a change request ends with only tests, investigation,
+          # or analysis (no source change), or when the reply reports an
+          # unfixed problem or defers work to a later round. Shell commands
+          # stay "runs" for call accounting, but DSH's workspace-changes
+          # snapshot counts files they edit in a git workspace; docs, logs,
+          # and generated data remain notes rather than delivered source.
+          # A shell git checkout/switch/pull/stash/restore or archive
+          # extraction in the same turn makes that turn's summary untrusted.
+          stall: true
+          # Track /goal rounds: each round's objective is the instruction, so
+          # the same checks apply to rounds that only produced tests or notes.
+          goalRounds: true
+          # Read DSH's workspace/changes file summary so shell edits in a
+          # top-level git session count as delivery. Off falls back to tool
+          # calls and completion claims; /push status shows whether a summary
+          # was observed and whether the switch is off.
+          workspaceChanges: true
           # After the agent acted, run a final review nudge when the reply is
           # terse, hedged ("应该没问题"), or says work is unfinished.
           reviewAfterAction: true

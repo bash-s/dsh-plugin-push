@@ -1,6 +1,6 @@
 {
   "name": "dsh-plugin-push",
-  "version": "1.0.0",
+  "version": "1.3.0",
   "description": "Push action nudger for DeepSeek Harness: turns flash-model plans, offers, and promises into verified action with plain-language reasons, backups, and recorded lessons.",
   "license": "MIT",
   "homepage": "https://github.com/bash-s/dsh-plugin-push#readme",

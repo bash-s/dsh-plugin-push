@@ -5,6 +5,8 @@ import { buildNudge, resolveNudgeLocale } from '../lib/nudges.js'
 import { signalSummary } from '../lib/nudges.js'
 import { createPushMessage } from '../lib/push-message.js'
 
+const OBJECTIVE = '既然你跑通了这个项目，那就继续对照实验，看看能否让模型 benchmark 提升；你拥有修改这个项目代码的权限，核心目标是让模型表现的更好。'
+
 test('automatic reminder locale follows the human message', () => {
   assert.equal(resolveNudgeLocale('auto', '帮我修复登录'), 'zh')
   assert.equal(resolveNudgeLocale('auto', 'Please fix the login bug'), 'en')
@@ -14,23 +16,83 @@ test('automatic reminder locale follows the human message', () => {
 
 test('Chinese act reminders state the observation and escalate on the final stage', () => {
   const tracker = { ...initTracker(), readCalls: 2 }
-  const first = buildNudge({ kind: 'act', stage: 1, max: 2, tracker, locale: 'zh' })
+  const first = buildNudge({ kind: 'act', stage: 1, max: 2, tracker, locale: 'zh', signals: ['offers_to_act'] })
   assert.ok(first.text.includes('[Push 提醒 1/2]'))
   assert.ok(first.text.includes('只做了只读调查'))
   assert.ok(!first.text.includes('最后一次'))
   assert.ok(first.text.includes('先') || first.text.includes('可回退'))
   assert.ok(first.summary.includes('Push 提醒 1/2'))
 
-  const second = buildNudge({ kind: 'act', stage: 2, max: 2, tracker: { ...tracker, actionCallsAfterNudge: 0 }, locale: 'zh' })
+  const second = buildNudge({ kind: 'act', stage: 2, max: 2, tracker: { ...tracker, actionCallsAfterNudge: 0, callsAfterNudge: 0 }, locale: 'zh', signals: ['offers_to_act'] })
   assert.ok(second.text.includes('[Push 提醒 2/2，最后一次]'))
-  assert.ok(second.text.includes('没有检测到执行类工具调用'))
+  assert.ok(second.text.includes('没有检测到任何工具调用'))
   assert.ok(second.text.includes('具体阻碍'))
 })
 
-test('Chinese act observations distinguish no tools, read-only tools, and partial work', () => {
+test('Chinese act observations distinguish no tools, reading only, testing only, and delivered work', () => {
   const base = initTracker()
-  assert.ok(buildNudge({ kind: 'act', stage: 1, max: 2, tracker: base, locale: 'zh' }).text.includes('还没有调用任何执行工具'))
-  assert.ok(buildNudge({ kind: 'act', stage: 1, max: 2, tracker: { ...base, actionCalls: 1 }, locale: 'zh' }).text.includes('做过一些操作'))
+  assert.ok(buildNudge({ kind: 'act', stage: 1, max: 2, tracker: base, locale: 'zh', signals: ['offers_to_act'] }).text.includes('还没有调用任何执行工具'))
+  const tested = buildNudge({ kind: 'act', stage: 1, max: 2, tracker: { ...base, readCalls: 3, runCalls: 7 }, locale: 'zh', signals: ['offers_to_act'] }).text
+  assert.ok(tested.includes('运行命令或测试 7 次') && tested.includes('只做了测试、调查或记录'))
+  assert.ok(buildNudge({ kind: 'act', stage: 1, max: 2, tracker: { ...base, sourceWrites: 1, writeCalls: 1 }, locale: 'zh', signals: ['offers_to_act'] }).text.includes('做过一些操作'))
+})
+
+test('a stall reminder names the counts, the objective, and the streak, and says what to change', () => {
+  const tracker = {
+    ...initTracker(),
+    readCalls: 9,
+    runCalls: 21,
+    writeCalls: 1,
+    noteWrites: 1,
+    turnIsGoal: true,
+    goalRound: 8,
+    goalMaxRounds: 256,
+    goalObjective: OBJECTIVE,
+    stalledGoalRounds: 7,
+  }
+  const built = buildNudge({ kind: 'act', stage: 1, max: 2, tracker, locale: 'zh', signals: ['analysis_only', 'deferred_work'] })
+  const lines = built.text.split('\n')
+  assert.ok(lines[0].includes('[Push 提醒 1/2]') && lines[0].includes('停在了测试、调查和分析上'))
+  assert.ok(built.text.includes('读取/检索 9 次；运行命令或测试 21 次；修改文件 1 次（文档或笔记 1）'))
+  assert.ok(built.text.includes('没有改动源代码、配置或任务要交付的文件'))
+  assert.ok(built.text.includes(`当前目标（第 8/256 轮）：${OBJECTIVE}`))
+  assert.ok(built.text.includes('已经连续 8 轮没有落地代码改动'))
+  assert.ok(built.text.includes('测试和分析是中间步骤，不是交付'))
+  assert.ok(built.text.includes('改项目代码、配置或规则本身，而不是只增加测试、基准或更新进度文档'))
+  assert.ok(built.text.includes('把你说"下一轮再做"的事情现在就做掉'))
+  assert.ok(built.text.includes('如果你已经通过命令行完成了修改'))
+  assert.ok(built.text.includes('具体阻碍'))
+  assert.ok(!built.text.includes('- 用户要的是结果时'), 'the hand-back bullets do not dilute a stall reminder')
+  assert.ok(built.summary.includes('Push 提醒 1/2') && built.summary.includes('只测试/分析、未落地改动') && built.summary.includes('把工作推到下一轮'))
+
+  // Without a streak there is no streak line, and a long objective is clipped to one line.
+  const first = buildNudge({ kind: 'act', stage: 1, max: 2, tracker: { ...tracker, stalledGoalRounds: 0, goalObjective: OBJECTIVE.repeat(4) }, locale: 'zh', signals: ['analysis_only'] }).text
+  assert.ok(!first.includes('连续'))
+  assert.ok(first.split('\n').some((line) => line.startsWith('当前目标（第 8/256 轮）：') && Array.from(line).length < 180 && line.endsWith('…')))
+
+  // The final reminder is blunt about the one thing left to do.
+  const last = buildNudge({ kind: 'act', stage: 2, max: 2, tracker: { ...tracker, callsAfterNudge: 3 }, locale: 'zh', signals: ['analysis_only'] }).text
+  assert.ok(last.includes('[Push 提醒 2/2，最后一次]'))
+  assert.ok(last.includes('上次提醒后你又做了测试或调查，但仍然没有落地代码改动'))
+  assert.ok(last.includes('用编辑工具改一处最关键、现在就能动手的代码或配置'))
+  assert.equal(last.split('\n').filter((line) => line.startsWith('- ')).length, 2)
+})
+
+test('an open-problem reminder asks for the most fixable problem and reasons for the rest', () => {
+  const tracker = { ...initTracker(), readCalls: 3, runCalls: 5, writeCalls: 2, sourceWrites: 2, actionCalls: 7 }
+  const built = buildNudge({ kind: 'act', stage: 1, max: 2, tracker, locale: 'zh', signals: ['open_problem'] })
+  assert.ok(built.text.includes('你报告了没有解决的问题，但停在了汇报上'))
+  assert.ok(built.text.includes('检测到的信号：答复里明确说有问题没有修复或解决'))
+  assert.ok(built.text.includes('本轮你做过一些操作（读取/检索 3 次；运行命令或测试 5 次；修改文件 2 次（源码/配置 2））'))
+  assert.ok(built.text.includes('从你列出的问题里挑最关键、现在能动手的一个直接修复并验证'))
+  assert.ok(built.summary.includes('报告了未解决的问题'))
+})
+
+test('outside a goal loop the objective and streak are not mentioned', () => {
+  const built = buildNudge({ kind: 'act', stage: 1, max: 2, tracker: { ...initTracker(), stalledGoalRounds: 3, goalObjective: OBJECTIVE, runCalls: 2 }, locale: 'zh', signals: ['analysis_only'] })
+  assert.ok(!built.text.includes('当前目标'))
+  assert.ok(!built.text.includes('连续'))
+  assert.ok(built.text.includes('运行命令或测试 2 次'))
 })
 
 test('Chinese review reminder covers verification, plain explanation, rollback, and lessons', () => {
@@ -42,21 +104,37 @@ test('Chinese review reminder covers verification, plain explanation, rollback, 
   assert.ok(built.summary.includes('终检'))
 })
 
-test('English reminders mirror the three kinds', () => {
+test('English reminders mirror the kinds and the stall wording', () => {
   const tracker = { ...initTracker(), readCalls: 1 }
-  const act = buildNudge({ kind: 'act', stage: 1, max: 2, tracker, locale: 'en' })
+  const act = buildNudge({ kind: 'act', stage: 1, max: 2, tracker, locale: 'en', signals: ['offers_to_act'] })
   assert.ok(act.text.includes('[Push check 1/2]'))
   assert.ok(act.text.includes('only read or inspected'))
   assert.ok(act.summary.includes('Push reminder 1/2'))
 
-  const last = buildNudge({ kind: 'act', stage: 2, max: 2, tracker, locale: 'en' })
+  const last = buildNudge({ kind: 'act', stage: 2, max: 2, tracker: { ...tracker, actionCallsAfterNudge: 0, callsAfterNudge: 0 }, locale: 'en', signals: ['offers_to_act'] })
   assert.ok(last.text.includes('final reminder'))
-  assert.ok(last.text.includes('No action-type tool calls'))
+  assert.ok(last.text.includes('No tool calls have been detected since the last reminder'))
 
   const review = buildNudge({ kind: 'review', stage: 1, max: 2, tracker, locale: 'en' })
   assert.ok(review.text.includes('[Push final check]'))
   assert.ok(review.text.includes('AGENTS.md'))
   assert.ok(review.summary.includes('final check'))
+
+  const stall = buildNudge({
+    kind: 'act',
+    stage: 1,
+    max: 2,
+    tracker: { ...initTracker(), readCalls: 9, runCalls: 21, writeCalls: 14, testWrites: 13, noteWrites: 1, turnIsGoal: true, goalRound: 1, goalMaxRounds: 256, goalObjective: OBJECTIVE, stalledGoalRounds: 2 },
+    locale: 'en',
+    signals: ['analysis_only', 'deferred_work'],
+  })
+  assert.ok(stall.text.includes('[Push check 1/2] This turn stopped at testing, investigating, and analysing'))
+  assert.ok(stall.text.includes('9 read/search calls; 21 command or test runs; 14 file edits (13 test/benchmark, 1 doc/note)'))
+  assert.ok(stall.text.includes('Current objective (round 1/256):'))
+  assert.ok(stall.text.includes('3 rounds in a row have delivered no code change'))
+  assert.ok(stall.text.includes('Turn what you found into an actual fix'))
+  assert.ok(stall.text.includes('Do now what you said you would do "next round"'))
+  assert.ok(stall.summary.includes('testing/analysis only, nothing delivered'))
 })
 
 test('push messages are frozen notice-form user messages with a bounded summary', () => {
