@@ -2,10 +2,10 @@
 
 **你的 flash Agent 别再停在“你应该怎么改”，把活干完、验证好、讲明白。**
 
-[![version](https://img.shields.io/badge/version-1.3.1-blue)](package.json)
+[![version](https://img.shields.io/badge/version-1.4.0-blue)](package.json)
 [![license](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![dsh](https://img.shields.io/badge/dsh-0.3.x-8A2BE2)](https://github.com/deepseek-ai/deepseek-harness)
-[![tests](https://img.shields.io/badge/tests-164%20passing-brightgreen)](test/)
+[![tests](https://img.shields.io/badge/tests-170%20passing-brightgreen)](test/)
 [![dependencies](https://img.shields.io/badge/dependencies-0-success)](package.json)
 
 一个面向 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 的**行动鞭策**插件：把“你可以这样修……”变成“我已经修好、验证过，并且告诉你怎样退回去”。
@@ -136,7 +136,7 @@ Agent（同一轮的下一步——改了 base harness 的规则并重跑评测�
 
 | 插件 | DSH | 运行时依赖 | 测试 |
 |---|---|---|---|
-| **1.3.x**（当前代码） | `^0.3.0-rc.5` | 无 | 164 项通过（`node --test`） |
+| **1.3.x**（当前代码） | `^0.3.0-rc.5` | 无 | 170 项通过（`node --test`） |
 
 ### 通过 Plugin Manager
 
@@ -213,6 +213,8 @@ Push 只看当前这一轮的已落盘事件：最近一条人类指令（目标
 后三个信号只在**指令本身要求改动**（修复、解决、实现、部署……）或处于目标轮次时生效，并且依赖本轮的工具分类：`write`、`edit`、`apply_patch` 按路径算作源码、测试或笔记写入；`pwsh`、`bash` 一律算作“运行”，插件不从命令行文本里猜它改了哪个文件。在具备 DSH `workspaceChanges` 服务的顶层会话里，Push 还会读取该轮 `workspace/changes` 对应的文件摘要（首次真实 `turn/start` 时把收尾监听移到 workspace-changes 之后，确保摘要已经写入）：git 工作区快照能看见 shell 改动的源码或配置，并同样按路径分类；同一轮后续摘要相对上一次指令/提醒的基线只把新增或内容变化的文件算作新进展。非 git 工作区、子代理会话或没有该服务的旧版宿主仍回退到工具调用和答复里的完成声明（“已把 X 替换为 Y 并重跑通过”）；“我会……”这种将来的说法不算。若目标本身明确交付文档或测试（“整理成一份报告”“为核心模块补单元测试和基准”），对应的笔记或测试写入算交付；代码目标只写报告或测试仍会触发。
 
 开放式改进目标也按改动请求处理：普通指令里“提高准确率”“提升脚本质量”“降低显存占用”“把这个框架做得更可靠”“让 X 真正提升成绩”这类带具体对象的提高/提升/降低/减少/让 X 更……都会要求源码交付，只搭评测、跑基线、写报告仍会触发 `analysis_only`。`/goal` 轮次默认把具体目标当作改动请求，除非它明确只做调研、评估、对比、汇总、监控、解释、只读检查，或是叫停、反悔、纯问句。
+
+与其它监督/续跑插件共存：Work Supervisor 的定时提醒是 `source.kind = "schedule"` 的新回合，Progress Nudge 的提醒/续跑是 `progress-nudge`，continue-on-limit 的续写是 `dsh-continue-on-limit-host`，dsh-supervisor 的 worker 续跑是 `coordinator`；Push 不把它们误当人指令或 Push 提醒。Push 的行动提醒会借用 Work Supervisor 的状态法，从 Host `todos` 投影带入未完成待办清单；对停滞提醒借用 Progress Nudge 的引用法，截取模型刚才的收尾原话，第二次提醒同时引用上次被提醒前的原话和这次重复的话，要求模型不要只换措辞。若同一 `agent/turn-stopping` 中已有其它插件在本步或下一回合排入续跑消息（`inbox.nextStep` / `inbox.nextTurn` 非空），Push 直接让路，不叠加第二条 steer；`max-tokens` 仍由 continue-on-limit 接管，Push 不干预。子代理若收到 dsh-supervisor 的 `coordinator` 转达，也当作新的委派指令更新判断上下文。
 
 ### 提醒长什么样
 
@@ -374,7 +376,7 @@ dsh-plugin-push/
 ├── cordis.patch.yml      # 组合包行与带注释的默认值
 ├── locale/               # Plugin Manager 显示元数据（en、zh）
 ├── docs/                 # 本地化详情文档 + 功能示意图
-├── test/                 # 164 个测试，仅用 node:test
+├── test/                 # 170 个测试，仅用 node:test
 ├── icon.svg
 ├── README.md / README.zh.md
 ├── LICENSE
@@ -385,7 +387,7 @@ dsh-plugin-push/
 
 ```bash
 node --check index.js   # 语法检查
-node --test             # 164 个测试，无需框架
+node --test             # 170 个测试，无需框架
 ```
 
 测试覆盖：
@@ -407,6 +409,8 @@ node --test             # 164 个测试，无需框架
 1.2 继续处理当时留下的局限：git 顶层会话里通过 shell 完成的源码修改，改由 DSH `workspaceChanges` 的文件摘要认定，不再只看答复措辞，同时 shell 只写测试/笔记/日志仍不算交付；路径判定把 README、AGENTS、散文、日志、生成数据和 run 输出等归为笔记/测试，并对明确要求“写报告/补测试”的目标放行对应交付物，避免把改简历当成修代码或反过来催文档任务；收到提醒后只换说法继续拖延、又不说明具体阻碍的模型，会得到最后一次提醒。还修了真实会话里暴露的误报：“不确定性”“游戏未运行”“屏幕上的窗口应该能看到”不再被当成未验证的结论。用本机 41 个交互会话日志、333 个收尾点回放（2026-12-26 19:25 +08:00 前的日志快照，排除自动生成的 benchmark 运行会话；脚本见 `scripts/replay-points.mjs`）：复核后更正前一版的加总，1.2.0 提醒总数实际是 **68 → 54**（原报告误写为 56），其中 hedge 终检 16 → 4，`analysis_only`/`open_problem`/`deferred_work` 这些停滞信号 12 → 12 保持不变。
 
 1.3 是这轮回放的审计与加固：逐条复核 1.1 → 1.2 的 14 个变化停点，发现 `E-agent` 的 `Harness2-main.zip` 评估轮中“离线命令应该能直接运行”是真正的未验证断言，1.2 的 hedge 正则放宽把它漏掉了；1.3 恢复了该提醒，并在问句轮次中保留对这类“应该能跑”断言的终检（仍不对纯问题发 `act` 提醒）。随之修正后的回放是 **68 → 55**，hedge 终检合计 **16 → 5**，其余停点及变化原因见 `%TEMP%\dsh-push-analysis\replay-1.1-to-1.3.md`。同时 `/push status` 增加“工作区摘要：已接入，本轮 N 个文件 / 未观察到 / 已关闭”行；`nudges.workspaceChanges` 可单独关闭摘要通路；同一轮 shell 出现 git checkout/switch/pull/stash/restore 或解压命令时，该轮摘要不再计为交付。真实顶层 git 会话的摘要注入目前只有假 Host 测试覆盖，端到端待手动验证。
+
+1.3.1 补齐了开放式改进请求识别（“提高准确率/提升质量/降低显存/让 X 更可靠”等），并让 `/goal` 具体目标默认要求改动、明确只出结论/监控/调研/叫停/反悔/纯问句时排除。1.4.0 借鉴同时安装的 Work Supervisor、Progress Nudge、continue-on-limit-host、dsh-supervisor：把未完成待办与模型原话带进提醒，并让路给其它插件已经排队的续跑 steer/follow-up。
 
 ## FAQ
 

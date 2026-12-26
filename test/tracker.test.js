@@ -515,3 +515,30 @@ test('an edit followed by a shell change to the same file counts one delivered f
   assert.equal(effectiveActivity(s).writeCalls, 1)
   assert.equal(effectiveActivity(s).sourceWrites, 1)
 })
+
+test('a push reminder keeps the quoted closing words of the reply it nudges', () => {
+  let s = applyEvents(initTracker(), [
+    { type: 'turn/start', data: { turn: 1 } },
+    userMessage('修复登录 bug'),
+    assistantEvent([{ type: 'text', text: '先这样，下一轮我再继续修复。' }]),
+  ])
+  s = applyEvent(s, userMessage('[Push 提醒]', PUSH_SOURCE_KIND))
+  assert.equal(s.lastNudgedText, '先这样，下一轮我再继续修复。')
+  assert.equal(s.lastAssistantText, '')
+  s = applyEvent(s, assistantEvent([{ type: 'text', text: '还没解决，下一轮我继续处理。' }]))
+  assert.equal(s.lastAssistantText, '还没解决，下一轮我继续处理。')
+  assert.equal(s.lastNudgedText, '先这样，下一轮我再继续修复。', 'stage 2 can quote the original and the repeated reply')
+  s = applyEvent(s, userMessage('[Push 提醒 2]', PUSH_SOURCE_KIND))
+  assert.equal(s.lastNudgedText, '还没解决，下一轮我继续处理。')
+})
+
+test('subagent sessions accept dsh-supervisor coordinator relays as their new instruction', () => {
+  const relay = userMessage('请先修复登录过期判断并重新测试', 'coordinator', { form: 'relay', senderSessionId: 'parent' })
+  const top = applyEvents(initTracker(), [{ type: 'turn/start', data: { turn: 1 } }, relay])
+  assert.equal(top.humanInTurn, false, 'top-level sessions ignore coordinator relays')
+
+  const sub = applyEvents(initTracker({ subagent: true }), [{ type: 'turn/start', data: { turn: 1 } }, relay])
+  assert.equal(sub.humanInTurn, true)
+  assert.equal(sub.humanText, '请先修复登录过期判断并重新测试')
+  assert.equal(sub.instructionKind, 'agent-message')
+})

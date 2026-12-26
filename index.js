@@ -169,6 +169,40 @@ export function apply(ctx, rawConfig) {
     return next
   }
 
+  /**
+   * Another continuation plugin may already have queued work during this same
+   * turn-stopping dispatch (Progress Nudge after a report-only step,
+   * continue-on-limit steering after a masked token ceiling, a supervisor
+   * follow-up, or similar). Steering again would stack two reminders into the
+   * next step, so Push yields to the message already in the inbox.
+   */
+  const hasPendingContinuation = (agent) => {
+    const inbox = agent?.inbox
+    if (inbox === null || typeof inbox !== 'object') return false
+    const pending = (value) => (Array.isArray(value) ? value.length > 0 : Number.isFinite(value?.length) && value.length > 0)
+    return pending(inbox.nextStep) || pending(inbox.nextTurn)
+  }
+
+  /** Read unfinished todos from the Host projection; optional when the service is absent. */
+  const readPendingTodos = (agent) => {
+    const projections = ctx.get('sessionProjections')
+    if (projections === undefined || projections === null || typeof projections.snapshot !== 'function') return []
+    try {
+      const snapshot = projections.snapshot(agent.session, ['todos'])
+      const todos = snapshot?.values?.todos
+      if (!Array.isArray(todos)) return []
+      return todos
+        .filter((item) => item !== null && typeof item === 'object' && item.status !== 'completed')
+        .map((item) => ({
+          status: typeof item.status === 'string' ? item.status : 'pending',
+          content: typeof item.content === 'string' ? item.content.trim() : '',
+        }))
+        .filter((item) => item.content.length > 0)
+    } catch {
+      return []
+    }
+  }
+
   // ---- Layer 2: steer a reminder at the turn-stopping checkpoint ---------
   const onTurnStopping = async (payload) => {
     try {
@@ -181,6 +215,7 @@ export function apply(ctx, rawConfig) {
       if (paused.has(agent.id) || quiet.has(agent.id)) return
       if (!config.includeSubagents && isSubagent(agent)) return
       if (!matchesModel(currentSelection(agent))) return
+      if (hasPendingContinuation(agent)) return
 
       const state = await readTracker(agent)
       if (signal?.aborted === true) return
@@ -188,11 +223,13 @@ export function apply(ctx, rawConfig) {
       if (verdict === null) return
 
       const locale = resolveNudgeLocale(config.nudges.locale, state.tracker.humanText)
+      const pendingTodos = readPendingTodos(agent)
+      const reminderTracker = pendingTodos.length > 0 ? { ...state.tracker, pendingTodos } : state.tracker
       const built = buildNudge({
         kind: verdict.kind,
         stage: verdict.stage,
         max: config.nudges.maxPerTurn,
-        tracker: state.tracker,
+        tracker: reminderTracker,
         locale,
         signals: verdict.signals,
       })

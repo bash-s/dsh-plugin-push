@@ -2,10 +2,10 @@
 
 **Your flash agent stops at telling you what to change. Push makes it stay and finish the job.**
 
-[![version](https://img.shields.io/badge/version-1.3.1-blue)](package.json)
+[![version](https://img.shields.io/badge/version-1.4.0-blue)](package.json)
 [![license](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![dsh](https://img.shields.io/badge/dsh-0.3.x-8A2BE2)](https://github.com/deepseek-ai/deepseek-harness)
-[![tests](https://img.shields.io/badge/tests-164%20passing-brightgreen)](test/)
+[![tests](https://img.shields.io/badge/tests-170%20passing-brightgreen)](test/)
 [![dependencies](https://img.shields.io/badge/dependencies-0-success)](package.json)
 
 A [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) plugin that turns *"you can fix this by…"* into *"I fixed it, verified it, and here is how to roll it back."*
@@ -136,7 +136,7 @@ Chinese is the default doctrine language; set `prompt.language: "en"` for Englis
 
 | Plugin | DSH | Runtime dependencies | Test suite |
 |---|---|---|---|
-| **1.3.x** (this checkout) | `^0.3.0-rc.5` | none | 164 passing (`node --test`) |
+| **1.3.x** (this checkout) | `^0.3.0-rc.5` | none | 170 passing (`node --test`) |
 
 ### From Plugin Manager
 
@@ -213,6 +213,8 @@ The reminder text also says what was observed — for example "本轮你只做�
 The last three signals apply only when **the instruction itself asks for a change** (fix, solve, implement, deploy, …) or the turn is a goal round, and they depend on the tool classes: `write`, `edit`, and `apply_patch` count as source, test, or note writes according to their paths; `pwsh` and `bash` always count as "runs", and the plugin does not guess which files a command edited from its text. In top-level sessions that expose DSH's `workspaceChanges` service, Push also merges the file summary behind the turn's `workspace/changes` event (on the first real `turn/start` it moves its stopping listener after workspace-changes so that the summary already exists). A git working-tree snapshot sees source or configuration edited by a shell command and classifies it by the same paths; later summaries for the same turn count only files that are new or changed relative to the latest instruction/reminder baseline. Non-git workspaces, subagent sessions, and older hosts without the service fall back to tool calls and a completion claim in the reply ("replaced X with Y and re-ran the suite"); a future-tense "I will…" does not count. When the request explicitly asks for documentation or tests ("turn this into a report", "add unit tests and benchmarks for the core module"), writes of that kind count as delivery; a code goal that only writes a report or tests still triggers.
 
 Open-ended improvement requests count as change requests too: ordinary instructions such as "raise accuracy", "improve the scoring script's quality", "reduce memory usage", "make this framework more reliable", or "make X really improve the score" name a concrete object and require a source change; building only an evaluation, running a baseline, and writing a report still triggers `analysis_only`. A `/goal` round treats its concrete objective as a change request by default, unless it explicitly asks only for research, evaluation, comparison, summarising, monitoring, explanation, or read-only inspection, or is a stop, retraction, or pure question.
+
+Coexistence with other supervision/continuation plugins: Work Supervisor reminders arrive as fresh turns with `source.kind = "schedule"`, Progress Nudge reminders/continuations use `progress-nudge`, continue-on-limit continuations use `dsh-continue-on-limit-host`, and dsh-supervisor worker relays use `coordinator`; Push does not mistake them for human instructions or its own reminders. Push's action reminders borrow Work Supervisor's state-aware approach by carrying unfinished todos from the Host `todos` projection; stall reminders borrow Progress Nudge's quoting approach by including an excerpt of the model's closing words, with the second reminder quoting both the pre-reminder reply and the repeated wording so the model cannot merely rephrase itself. If another plugin has already queued a continuation during the same `agent/turn-stopping` dispatch (`inbox.nextStep` / `inbox.nextTurn` non-empty), Push yields instead of stacking a second steer; `max-tokens` remains owned by continue-on-limit and Push never intervenes. In subagent sessions, a `coordinator` relay from dsh-supervisor is accepted as the new delegated instruction.
 
 ### What a reminder looks like
 
@@ -374,7 +376,7 @@ dsh-plugin-push/
 ├── cordis.patch.yml      # bundle row and commented defaults
 ├── locale/               # Plugin Manager display metadata (en, zh)
 ├── docs/                 # localized detail documents + feature illustration
-├── test/                 # 164 tests, node:test only
+├── test/                 # 170 tests, node:test only
 ├── icon.svg
 ├── README.md / README.zh.md
 ├── LICENSE
@@ -385,7 +387,7 @@ dsh-plugin-push/
 
 ```bash
 node --check index.js   # syntax
-node --test             # 164 tests, no framework required
+node --test             # 170 tests, no framework required
 ```
 
 The suite covers:
@@ -407,6 +409,8 @@ A later real `/goal` session exposed a bigger blind spot: eight rounds in a row 
 1.2 continues with the limits left open then. In top-level git sessions, a source change made through the shell is now recognised from DSH's `workspaceChanges` file summary rather than from the wording of the reply, while shell-only test, note, and log output still does not count as delivery. Path classification now treats README, AGENTS, prose, logs, generated data, and run output as notes or tests, and lets explicitly requested docs or test deliverables count instead of nudging a report-writing goal or treating a rewritten résumé as a code fix. A model that only rewords "next round" or "still unresolved" after a reminder, without naming a concrete blocker, now receives the final reminder. Real-session false positives were fixed too: "uncertainty", "the game was not running", and "you should be able to see the window on screen" are no longer read as unverified claims. Replaying 41 local interactive session logs with 333 stopping points (snapshot of logs written before 2026-12-26 19:25 +08:00, generated benchmark runs excluded; script: `scripts/replay-points.mjs`) corrects an earlier arithmetic error: 1.2.0 actually took reminders from **68 to 54** (not 56), hedge reviews from 16 to 4, and left `analysis_only` / `open_problem` / `deferred_work` stall signals at 12 before and 12 after.
 
 1.3 is the audit and hardening pass on that replay. Reviewing all 14 stopping points whose verdict changed from 1.1 to 1.2 found that the `Harness2-main.zip` evaluation turn in `E-agent` — "the offline commands should run directly" — was a genuine unverified assertion that 1.2's broader hedge regex missed; 1.3 restores that review and keeps this kind of "should run" assertion reviewable even inside a question turn (pure questions still get no `act` reminder). With that restored, the audited replay is **68 to 55**, total hedge reviews **16 to 5**; the full per-stop list is in `%TEMP%\dsh-push-analysis\replay-1.1-to-1.3.md`. `/push status` now includes a workspace-summary line (`connected, N files this turn` / `not observed` / `off`); `nudges.workspaceChanges` can switch the summary path off by itself; and when a shell command in the same turn runs git checkout/switch/pull/stash/restore or extracts an archive, that turn's summary is not counted as delivery. Real top-level git-session injection is still covered only by the fake-Host tests and needs the manual end-to-end check.
+
+1.3.1 filled in open-ended improvement requests ("raise accuracy", "improve quality", "reduce memory", "make X more reliable") and made concrete `/goal` objectives default to asking for a change, excluding explicitly conclusion-only research/evaluation/comparison/summary/monitoring/explanation, stop, retraction, and pure-question goals. 1.4.0 borrows from the co-installed Work Supervisor, Progress Nudge, continue-on-limit-host, and dsh-supervisor: reminders carry unfinished todos and the model's own wording, and Push yields to continuation steers/follow-ups already queued by another plugin.
 
 ## FAQ
 

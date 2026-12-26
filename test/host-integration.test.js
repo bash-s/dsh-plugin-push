@@ -55,6 +55,13 @@ function createHost(options = {}) {
           },
         }
       }
+      if (name === 'sessionProjections' && options.projections !== undefined) {
+        return {
+          snapshot(session, names) {
+            return options.projections(session, names)
+          },
+        }
+      }
       return undefined
     },
   }
@@ -173,6 +180,7 @@ function createAgent(host, options = {}) {
   api.agent = {
     id,
     options: selection,
+    inbox: { nextStep: [], nextTurn: [] },
     model: { current: () => selection },
     session: {
       id,
@@ -1009,5 +1017,75 @@ test('without a workspace summary (non-git, subagent, or old host), shell-only t
   b.assistant('我修复了登录过期判断，把 > 改成 >=，并重新运行了 12 项测试全部通过；回退用 git checkout -- src/auth.ts。')
   await host.emit('agent/turn-stopping', { agent: b.agent, turn: 1, signal: b.signal.signal })
   assert.equal(b.steered.length, 0, 'the 1.1 completion-claim fallback still applies')
+  await host.stop()
+})
+
+test('Push yields when Progress Nudge or continue-on-limit already queued a continuation', async () => {
+  for (const slot of ['nextStep', 'nextTurn']) {
+    const host = await hostWith()
+    const a = createAgent(host, { id: `queued-${slot}` })
+    a.turnStart(1)
+    a.human('帮我修复登录 bug')
+    a.readOnlyTurn('如果你需要，我可以帮你修复登录文件。')
+    host.listeners.get('agent/turn-stopping').unshift(({ agent }) => {
+      agent.inbox[slot].push({ role: 'user', content: [{ type: 'text', text: '继续完成任务' }], source: { kind: slot === 'nextStep' ? 'progress-nudge' : 'dsh-continue-on-limit-host' } })
+    })
+    await host.emit('agent/turn-stopping', { agent: a.agent, turn: 1, signal: a.signal.signal })
+    assert.equal(a.steered.length, 0, `${slot}: Push must not stack a second steer`)
+    assert.equal(a.agent.inbox[slot].length, 1)
+    await host.stop()
+  }
+})
+
+test('stall reminders include unfinished todos from the Host projection', async () => {
+  const host = createHost({
+    projections: () => ({
+      values: {
+        todos: [
+          { status: 'in_progress', content: '给困难样本补充误报回归' },
+          { status: 'pending', content: '重跑评分并记录前后对比' },
+          { status: 'completed', content: '已经完成的旧待办' },
+        ],
+      },
+    }),
+  })
+  apply(host.ctx, validateConfig({}).value)
+  const a = createAgent(host, { id: 'todos' })
+  a.turnStart(1)
+  a.human('提高这个规则分类器在困难样本上的准确率，并给出前后对比')
+  a.run('python eval.py --split hard')
+  a.write('write', { file_path: 'reports/baseline.md', content: '# baseline' })
+  a.assistant('基线评测和报告已经完成，代码还没有改动。')
+  await host.emit('agent/turn-stopping', { agent: a.agent, turn: 1, signal: a.signal.signal })
+  assert.equal(a.steered.length, 1)
+  const text = a.steered[0].content[0].text
+  assert.ok(text.includes('未完成待办（从中挑一项现在就能推进的立即动手）：'))
+  assert.ok(text.includes('- [进行中] 给困难样本补充误报回归'))
+  assert.ok(text.includes('- [待开始] 重跑评分并记录前后对比'))
+  assert.equal(text.includes('已经完成的旧待办'), false)
+  await host.stop()
+})
+
+test('the final reminder quotes the original stall reply and the repeated wording', async () => {
+  const host = await hostWith()
+  const a = createAgent(host, { id: 'quoted' })
+  a.turnStart(1)
+  a.human('修复登录 bug')
+  a.run('npm test')
+  a.assistant('测试跑完了，根因是过期判断用了 >。先记录结果，下一轮我再继续修复。')
+  await host.emit('agent/turn-stopping', { agent: a.agent, turn: 1, signal: a.signal.signal })
+  assert.equal(a.steered.length, 1)
+  assert.ok(a.steered[0].content[0].text.includes('你刚才的收尾原话（节选）：测试跑完了，根因是过期判断用了 >'))
+
+  a.admit(a.steered[0])
+  a.run('npm test -- --grep expired')
+  a.assistant('又跑了一轮测试，问题还没有解决，下一轮我再继续修复。')
+  await host.emit('agent/turn-stopping', { agent: a.agent, turn: 1, signal: a.signal.signal })
+  assert.equal(a.steered.length, 2)
+  const second = a.steered[1].content[0].text
+  assert.equal(a.steered[1].source.stage, 2)
+  assert.ok(second.includes('你上次被提醒前的收尾原话（节选）：测试跑完了，根因是过期判断用了 >'))
+  assert.ok(second.includes('这一次你仍然只说：又跑了一轮测试，问题还没有解决'))
+  assert.ok(second.includes('不要只换一种说法'))
   await host.stop()
 })

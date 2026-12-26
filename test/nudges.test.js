@@ -88,6 +88,43 @@ test('an open-problem reminder asks for the most fixable problem and reasons for
   assert.ok(built.summary.includes('报告了未解决的问题'))
 })
 
+test('stall reminders carry unfinished todos and quote the previous reply to prevent rephrasing', () => {
+  const tracker = {
+    ...initTracker(),
+    runCalls: 4,
+    writeCalls: 1,
+    testWrites: 1,
+    pendingTodos: [
+      { status: 'in_progress', content: '给困难样本补充误报回归' },
+      { status: 'pending', content: '重跑评分并记录前后对比' },
+    ],
+    lastAssistantText: '评测已经完成，我下一轮再继续改分类器。',
+  }
+  const first = buildNudge({ kind: 'act', stage: 1, max: 2, tracker, locale: 'zh', signals: ['analysis_only', 'deferred_work'] }).text
+  assert.ok(first.includes('未完成待办（从中挑一项现在就能推进的立即动手）：'))
+  assert.ok(first.includes('- [进行中] 给困难样本补充误报回归'))
+  assert.ok(first.includes('- [待开始] 重跑评分并记录前后对比'))
+  assert.ok(first.includes('你刚才的收尾原话（节选）：评测已经完成，我下一轮再继续改分类器。'))
+  assert.ok(first.includes('这次不要复述它'))
+
+  const second = buildNudge({
+    kind: 'act', stage: 2, max: 2,
+    tracker: { ...tracker, lastNudgedText: '评测已经完成，我下一轮再继续改分类器。', lastAssistantText: '还没解决，下一轮我继续。' },
+    locale: 'zh', signals: ['analysis_only', 'deferred_work'],
+  }).text
+  assert.ok(second.includes('你上次被提醒前的收尾原话（节选）：评测已经完成，我下一轮再继续改分类器。'))
+  assert.ok(second.includes('这一次你仍然只说：还没解决，下一轮我继续。'))
+  assert.ok(second.includes('不要只换一种说法'))
+
+  const english = buildNudge({
+    kind: 'act', stage: 1, max: 2,
+    tracker: { ...tracker, lastAssistantText: 'Baseline is done; I will fix the classifier later.' },
+    locale: 'en', signals: ['analysis_only'],
+  }).text
+  assert.ok(english.includes('Unfinished todo list'))
+  assert.ok(english.includes('Your closing words just now (excerpt): Baseline is done'))
+})
+
 test('outside a goal loop the objective and streak are not mentioned', () => {
   const built = buildNudge({ kind: 'act', stage: 1, max: 2, tracker: { ...initTracker(), stalledGoalRounds: 3, goalObjective: OBJECTIVE, runCalls: 2 }, locale: 'zh', signals: ['analysis_only'] })
   assert.ok(!built.text.includes('当前目标'))
